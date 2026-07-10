@@ -16,8 +16,8 @@ import {
   mapContentFragmentFromString,
 } from "./content/dom/Content.js";
 import { resetInertElement } from "./content/dom/Style.js";
-import { createRoot, createEmptyRoot } from "./content/dom/Root.js";
-import { createParagraph } from "./content/dom/Paragraph.js";
+import { createRoot, createEmptyRoot, setRootStyles } from "./content/dom/Root.js";
+import { createParagraph, setParagraphStyles } from "./content/dom/Paragraph.js";
 import { createEmptyTextSpan, createTextSpan } from "./content/dom/TextSpan.js";
 import { isLineBreak } from "./content/dom/LineBreak.js";
 import LayoutType from "./layout/LayoutType.js";
@@ -629,6 +629,25 @@ export class TextEditor extends EventTarget {
   }
 
   /**
+   * Applies paragraph-level styles to the root and to every paragraph,
+   * regardless of the current selection. Used for properties that are
+   * whole-shape in the model (e.g. writing-mode) so paragraphs cannot
+   * diverge.
+   *
+   * @param {Object.<string, *>} styles
+   * @returns {TextEditor}
+   */
+  applyStylesToAllParagraphs(styles) {
+    setRootStyles(this.#root, styles);
+    for (const paragraph of this.#root.children) {
+      setParagraphStyles(paragraph, styles);
+    }
+    this.#notifyLayout(LayoutType.FULL);
+    this.#changeController.notifyImmediately();
+    return this;
+  }
+
+  /**
    * Selects all content.
    *
    * @returns {TextEditor}
@@ -773,6 +792,21 @@ export function getCurrentStyle(instance) {
 export function applyStylesToSelection(instance, styles) {
   if (isTextEditor(instance)) {
     return instance.applyStylesToSelection(styles);
+  }
+  throw new TypeError('Instance is not a TextEditor');
+}
+
+/**
+ * Applies the specified paragraph-level styles to every paragraph of the
+ * TextEditor passed, regardless of the selection.
+ *
+ * @param {TextEditor} instance
+ * @param {Object.<string, *>} styles
+ * @returns {TextEditor|null}
+ */
+export function applyStylesToAllParagraphs(instance, styles) {
+  if (isTextEditor(instance)) {
+    return instance.applyStylesToAllParagraphs(styles);
   }
   throw new TypeError('Instance is not a TextEditor');
 }

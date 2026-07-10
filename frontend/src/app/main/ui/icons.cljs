@@ -253,6 +253,8 @@
 (def ^:icon text-ltr (icon-xref :text-ltr))
 (def ^:icon text-middle (icon-xref :text-middle))
 (def ^:icon text-mixed (icon-xref :text-mixed))
+(def ^:icon text-orientation-mixed (icon-xref :text-orientation-mixed))
+(def ^:icon text-orientation-upright (icon-xref :text-orientation-upright))
 (def ^:icon text-palette (icon-xref :text-palette))
 (def ^:icon text-paragraph (icon-xref :text-paragraph))
 (def ^:icon text-rtl (icon-xref :text-rtl))
@@ -280,6 +282,8 @@
 (def ^:icon view-as-icons (icon-xref :view-as-icons))
 (def ^:icon view-as-list (icon-xref :view-as-list))
 (def ^:icon wrap (icon-xref :wrap))
+(def ^:icon writing-mode-horizontal (icon-xref :writing-mode-horizontal))
+(def ^:icon writing-mode-vertical (icon-xref :writing-mode-vertical))
 
 (def default
   "A collection of all icons"

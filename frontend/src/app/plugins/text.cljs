@@ -39,6 +39,12 @@
 (def ^:private text-direction-re #"ltr|rtl")
 (def ^:private text-align-re #"left|center|right|justify")
 (def ^:private vertical-align-re #"top|center|bottom")
+(def ^:private writing-mode-re #"horizontal-tb|vertical-rl")
+(def ^:private text-orientation-re #"mixed|upright")
+(def ^:private text-combine-upright-re #"none|all|digits2|digits3|digits")
+(def ^:private text-emphasis-re #"none|filled-dot|open-dot|filled-circle|open-circle|filled-sesame|open-sesame")
+(def ^:private warichu-re #"none|warichu")
+(def ^:private font-features-re #"none|palt|vpal")
 
 (defn- font-data
   [font variant]
@@ -367,6 +373,28 @@
 
          :else
          (st/emit! (dwt/update-text-range id start end {:text-decoration value}))))}
+
+    :fontFeatures
+    {:this true
+     :get
+     (fn [self]
+       (let [range-data
+             (-> self u/proxy->shape :content (content-range->text+styles start end))]
+         (->> range-data (map :font-features) u/mixed-value)))
+     :set
+     (fn [_ value]
+       (cond
+         (or (not (string? value)) (not (re-matches font-features-re value)))
+         (u/not-valid plugin-id :fontFeatures value)
+
+         (not (r/check-permission plugin-id "content:write"))
+         (u/not-valid plugin-id :fontFeatures "Plugin doesn't have 'content:write' permission")
+
+         (not (u/page-active? page-id))
+         (u/not-valid plugin-id :fontFeatures "Cannot modify a page that is not currently active")
+
+         :else
+         (st/emit! (dwt/update-text-range id start end {:font-features value}))))}
 
     :direction
     {:this true
@@ -760,6 +788,132 @@
 
             :else
             (st/emit! (dwt/update-attrs id {:vertical-align value})))))}
+
+     {:name "writingMode"
+      :get #(-> % u/proxy->shape text-props :writing-mode format/format-mixed)
+      :set
+      (fn [self value]
+        (let [id (obj/get self "$id")]
+          (cond
+            (or (not (string? value)) (not (re-matches writing-mode-re value)))
+            (u/not-valid plugin-id :writingMode value)
+
+            (not (r/check-permission plugin-id "content:write"))
+            (u/not-valid plugin-id :writingMode "Plugin doesn't have 'content:write' permission")
+
+            (not (u/page-active? page-id))
+            (u/not-valid plugin-id :writingMode "Cannot modify a page that is not currently active")
+
+            :else
+            (st/emit! (dwt/update-attrs id {:writing-mode value})))))}
+
+     {:name "textOrientation"
+      :get #(-> % u/proxy->shape text-props :text-orientation format/format-mixed)
+      :set
+      (fn [self value]
+        (let [id (obj/get self "$id")]
+          (cond
+            (or (not (string? value)) (not (re-matches text-orientation-re value)))
+            (u/not-valid plugin-id :textOrientation value)
+
+            (not (r/check-permission plugin-id "content:write"))
+            (u/not-valid plugin-id :textOrientation "Plugin doesn't have 'content:write' permission")
+
+            (not (u/page-active? page-id))
+            (u/not-valid plugin-id :textOrientation "Cannot modify a page that is not currently active")
+
+            :else
+            (st/emit! (dwt/update-attrs id {:text-orientation value})))))}
+
+     {:name "textCombineUpright"
+      :get #(-> % u/proxy->shape text-props :text-combine-upright format/format-mixed)
+      :set
+      (fn [self value]
+        (let [id (obj/get self "$id")]
+          (cond
+            (or (not (string? value)) (not (re-matches text-combine-upright-re value)))
+            (u/not-valid plugin-id :textCombineUpright value)
+
+            (not (r/check-permission plugin-id "content:write"))
+            (u/not-valid plugin-id :textCombineUpright "Plugin doesn't have 'content:write' permission")
+
+            (not (u/page-active? page-id))
+            (u/not-valid plugin-id :textCombineUpright "Cannot modify a page that is not currently active")
+
+            :else
+            (st/emit! (dwt/update-attrs id {:text-combine-upright value})))))}
+
+     {:name "textEmphasis"
+      :get #(-> % u/proxy->shape text-props :text-emphasis format/format-mixed)
+      :set
+      (fn [self value]
+        (let [id (obj/get self "$id")]
+          (cond
+            (or (not (string? value)) (not (re-matches text-emphasis-re value)))
+            (u/not-valid plugin-id :textEmphasis value)
+
+            (not (r/check-permission plugin-id "content:write"))
+            (u/not-valid plugin-id :textEmphasis "Plugin doesn't have 'content:write' permission")
+
+            (not (u/page-active? page-id))
+            (u/not-valid plugin-id :textEmphasis "Cannot modify a page that is not currently active")
+
+            :else
+            (st/emit! (dwt/update-attrs id {:text-emphasis value})))))}
+
+     {:name "warichu"
+      :get #(-> % u/proxy->shape text-props :warichu format/format-mixed)
+      :set
+      (fn [self value]
+        (let [id (obj/get self "$id")]
+          (cond
+            (or (not (string? value)) (not (re-matches warichu-re value)))
+            (u/not-valid plugin-id :warichu value)
+
+            (not (r/check-permission plugin-id "content:write"))
+            (u/not-valid plugin-id :warichu "Plugin doesn't have 'content:write' permission")
+
+            (not (u/page-active? page-id))
+            (u/not-valid plugin-id :warichu "Cannot modify a page that is not currently active")
+
+            :else
+            (st/emit! (dwt/update-attrs id {:warichu value})))))}
+
+     {:name "fontFeatures"
+      :get #(-> % u/proxy->shape text-props :font-features format/format-mixed)
+      :set
+      (fn [self value]
+        (let [id (obj/get self "$id")]
+          (cond
+            (or (not (string? value)) (not (re-matches font-features-re value)))
+            (u/not-valid plugin-id :fontFeatures value)
+
+            (not (r/check-permission plugin-id "content:write"))
+            (u/not-valid plugin-id :fontFeatures "Plugin doesn't have 'content:write' permission")
+
+            (not (u/page-active? page-id))
+            (u/not-valid plugin-id :fontFeatures "Cannot modify a page that is not currently active")
+
+            :else
+            (st/emit! (dwt/update-attrs id {:font-features value})))))}
+
+     {:name "ruby"
+      :get #(-> % u/proxy->shape text-props :ruby format/format-mixed)
+      :set
+      (fn [self value]
+        (let [id (obj/get self "$id")]
+          (cond
+            (and (some? value) (not (string? value)))
+            (u/not-valid plugin-id :ruby value)
+
+            (not (r/check-permission plugin-id "content:write"))
+            (u/not-valid plugin-id :ruby "Plugin doesn't have 'content:write' permission")
+
+            (not (u/page-active? page-id))
+            (u/not-valid plugin-id :ruby "Cannot modify a page that is not currently active")
+
+            :else
+            (st/emit! (dwt/update-attrs id {:ruby value})))))}
 
      {:name "textBounds"
       :get #(-> % u/proxy->shape gst/shape->bounds format/format-geom-rect)})))

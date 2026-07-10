@@ -25,7 +25,9 @@
    [app.main.ui.components.title-bar :refer [title-bar*]]
    [app.main.ui.context :as ctx]
    [app.main.ui.ds.buttons.icon-button :refer [icon-button*]]
+   [app.main.ui.ds.controls.input :refer [input*]]
    [app.main.ui.ds.controls.radio-buttons :refer [radio-buttons*]]
+   [app.main.ui.ds.controls.select :refer [select*]]
    [app.main.ui.ds.controls.shared.searchable-options-dropdown :refer [searchable-options-dropdown*]]
    [app.main.ui.ds.foundations.assets.icon :as i]
    [app.main.ui.hooks :as hooks]
@@ -50,6 +52,18 @@
   "True when the token-typography-row feature flag is enabled.
   Evaluated once at module load time; cf/flags is immutable after startup."
   (contains? cf/flags :token-typography-row))
+
+(defn- radio-selected
+  ([value]
+   (radio-selected value ""))
+  ([value default]
+   (cond
+     (= value :multiple) ""
+     (or (nil? value)
+         (and (string? value) (empty? value))) default
+     (keyword? value) (d/name value)
+     (string? value) value
+     :else (str value))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Sub-components
@@ -84,14 +98,14 @@
            (when (some? on-blur) (on-blur))))]
 
     [:div {:class (stl/css :align-options)}
-     [:> radio-buttons* {:selected  (:text-align values)
+     [:> radio-buttons* {:selected  (radio-selected (:text-align values))
                          :on-change handle-change
                          :name      "align-text-options"
                          :options   options}]]))
 
 (mf/defc text-direction-options*
   [{:keys [values on-change on-blur]}]
-  (let [direction (:text-direction values)
+  (let [direction (radio-selected (:text-direction values))
         options
         (mf/with-memo []
           [{:value "ltr"
@@ -116,9 +130,255 @@
                          :name      "text-direction-options"
                          :options   options}]]))
 
+(mf/defc writing-mode-options*
+  [{:keys [values on-change on-blur]}]
+  (let [writing-mode (radio-selected (:writing-mode values) "horizontal-tb")
+        options
+        (mf/with-memo []
+          [{:value "horizontal-tb"
+            :id    "horizontal-tb-writing-mode"
+            :label (tr "workspace.options.text-options.writing-mode-horizontal")
+            :icon  i/writing-mode-horizontal}
+           {:value "vertical-rl"
+            :id    "vertical-rl-writing-mode"
+            :label (tr "workspace.options.text-options.writing-mode-vertical")
+            :icon  i/writing-mode-vertical}])
+
+        handle-change
+        (mf/use-fn
+         (mf/deps on-change on-blur)
+         (fn [value]
+           (on-change {:writing-mode value})
+           (when (some? on-blur) (on-blur))))]
+
+    [:div {:class (stl/css :writing-mode-options)}
+     [:> radio-buttons* {:selected  writing-mode
+                         :on-change handle-change
+                         :name      "writing-mode-options"
+                         :options   options}]]))
+
+(mf/defc text-orientation-options*
+  [{:keys [values on-change on-blur]}]
+  ;; The v2 editor can read the paragraph orientation back as an empty
+  ;; string when it is unset; treat that (and nil) as the "mixed" default.
+  (let [text-orientation (radio-selected (:text-orientation values) "mixed")
+        options
+        (mf/with-memo []
+          [{:value "mixed"
+            :id    "mixed-text-orientation"
+            :label (tr "workspace.options.text-options.text-orientation-mixed")
+            :icon  i/text-orientation-mixed}
+           {:value "upright"
+            :id    "upright-text-orientation"
+            :label (tr "workspace.options.text-options.text-orientation-upright")
+            :icon  i/text-orientation-upright}])
+
+        handle-change
+        (mf/use-fn
+         (mf/deps on-change on-blur)
+         (fn [value]
+           (on-change {:text-orientation value})
+           (when (some? on-blur) (on-blur))))]
+
+    [:div {:class (stl/css :text-orientation-options)}
+     [:> radio-buttons* {:selected  text-orientation
+                         :on-change handle-change
+                         :name      "text-orientation-options"
+                         :options   options}]]))
+
+(mf/defc text-combine-upright-options*
+  ;; Tate-chu-yoko: a span-scoped toggle that lays a short horizontal run
+  ;; (typically 2-4 digits) upright inside a vertical column. Applies to the
+  ;; current text selection through the shared node-attr on-change; absence
+  ;; ("none") is the default vertical behavior. The digits mode carries a
+  ;; max run length ("digits" = 4, "digits2"/"digits3" = 2/3) picked with a
+  ;; count select shown while digits is active.
+  [{:keys [values on-change on-blur]}]
+  (let [text-combine-upright (radio-selected (:text-combine-upright values) "none")
+        digits?  (case text-combine-upright
+                   ("digits" "digits2" "digits3") true
+                   false)
+        selected (if digits? "digits" text-combine-upright)
+        options
+        (mf/with-memo []
+          [{:value "none"
+            :id    "none-text-combine-upright"
+            :label (tr "workspace.options.text-options.text-combine-upright-none")
+            :icon  i/text-orientation-mixed}
+           {:value "all"
+            :id    "all-text-combine-upright"
+            :label (tr "workspace.options.text-options.text-combine-upright-all")
+            :icon  i/text-orientation-upright}
+           {:value "digits"
+            :id    "digits-text-combine-upright"
+            :label (tr "workspace.options.text-options.text-combine-upright-digits")
+            :icon  i/text-orientation-upright}])
+
+        ;; select* matches and reports options by :id, so the id is the
+        ;; persisted attr value.
+        count-options
+        (mf/with-memo []
+          [{:id    "digits2"
+            :label (tr "workspace.options.text-options.text-combine-upright-digits-2")}
+           {:id    "digits3"
+            :label (tr "workspace.options.text-options.text-combine-upright-digits-3")}
+           {:id    "digits"
+            :label (tr "workspace.options.text-options.text-combine-upright-digits-4")}])
+
+        handle-change
+        (mf/use-fn
+         (mf/deps on-change on-blur)
+         (fn [value]
+           (on-change {:text-combine-upright value})
+           (when (some? on-blur) (on-blur))))]
+
+    [:div {:class (stl/css :text-combine-upright-options)}
+     [:> radio-buttons* {:selected  selected
+                         :on-change handle-change
+                         :name      "text-combine-upright-options"
+                         :options   options}]
+     (when digits?
+       [:> select* {:default-selected text-combine-upright
+                    :aria-label (tr "workspace.options.text-options.text-combine-upright-digits-count")
+                    :options count-options
+                    :on-change handle-change}])]))
+
+(mf/defc ruby-options*
+  [{:keys [values on-change on-blur]}]
+  (let [ruby       (radio-selected (:ruby values))
+        ruby*      (mf/use-state ruby)
+        value      (deref ruby*)
+
+        commit!
+        (mf/use-fn
+         (mf/deps value on-change on-blur)
+         (fn []
+           (on-change {:ruby value})
+           (when (some? on-blur) (on-blur))))
+
+        handle-change
+        (mf/use-fn
+         (fn [event]
+           (reset! ruby* (dom/get-target-val event))))
+
+        handle-key-down
+        (mf/use-fn
+         (mf/deps commit!)
+         (fn [event]
+           (when (= "Enter" (.-key event))
+             (dom/blur! (dom/get-target event)))))]
+
+    (mf/with-effect [ruby]
+      (reset! ruby* ruby))
+
+    [:> input* {:class       (stl/css :ruby-input)
+                :label       (tr "workspace.options.text-options.ruby")
+                :placeholder (tr "workspace.options.text-options.ruby-placeholder")
+                :value       value
+                :on-change   handle-change
+                :on-blur     commit!
+                :on-key-down handle-key-down}]))
+
+(mf/defc warichu-options*
+  ;; Warichu (割注): a span-scoped toggle that renders the selection as two
+  ;; half-size lines stacked inline within one column position of the
+  ;; vertical flow. Applies to the current selection through the shared
+  ;; node-attr on-change; "none" is the default.
+  [{:keys [values on-change on-blur]}]
+  (let [warichu (radio-selected (:warichu values) "none")
+        options
+        (mf/with-memo []
+          [{:value "none"
+            :id    "none-warichu"
+            :label (tr "workspace.options.text-options.warichu-none")
+            :icon  i/text-orientation-mixed}
+           {:value "warichu"
+            :id    "warichu-warichu"
+            :label (tr "workspace.options.text-options.warichu")
+            :icon  i/text-orientation-upright}])
+
+        handle-change
+        (mf/use-fn
+         (mf/deps on-change on-blur)
+         (fn [value]
+           (on-change {:warichu value})
+           (when (some? on-blur) (on-blur))))]
+
+    [:div {:class (stl/css :warichu-options)}
+     [:> radio-buttons* {:selected  warichu
+                         :on-change handle-change
+                         :name      "warichu-options"
+                         :options   options}]]))
+
+(mf/defc font-features-options*
+  ;; Japanese proportional metric alternates. `palt` is typically used for
+  ;; horizontal composition and `vpal` for vertical composition; the value is
+  ;; span-scoped and passed through browser, export, and render-wasm paths.
+  [{:keys [values on-change on-blur]}]
+  (let [font-features (radio-selected (:font-features values) "none")
+        options
+        (mf/with-memo []
+          ;; select* matches and reports options by :id, so the id is the
+          ;; persisted attr value.
+          [{:id "none"
+            :label (tr "workspace.options.text-options.font-features-none")}
+           {:id "palt"
+            :label (tr "workspace.options.text-options.font-features-palt")}
+           {:id "vpal"
+            :label (tr "workspace.options.text-options.font-features-vpal")}])
+
+        handle-change
+        (mf/use-fn
+         (mf/deps on-change on-blur)
+         (fn [value]
+           (on-change {:font-features value})
+           (when (some? on-blur) (on-blur))))]
+
+    [:div {:class (stl/css :font-features-options)}
+     [:> select* {:default-selected font-features
+                  :aria-label (tr "workspace.options.text-options.font-features")
+                  :options options
+                  :on-change handle-change}]]))
+
+(mf/defc text-emphasis-options*
+  ;; Emphasis marks (圏点 / bouten): a span-scoped style drawn beside each base
+  ;; character in vertical writing. Applies to the current selection through the
+  ;; shared node-attr on-change; "none" is the default.
+  [{:keys [values on-change on-blur]}]
+  (let [text-emphasis (radio-selected (:text-emphasis values) "none")
+        options
+        (mf/with-memo []
+          [{:value "none" :id "none-text-emphasis"
+            :label (tr "workspace.options.text-options.text-emphasis-none")}
+           {:value "filled-dot" :id "filled-dot-text-emphasis"
+            :label (tr "workspace.options.text-options.text-emphasis-filled-dot")}
+           {:value "open-dot" :id "open-dot-text-emphasis"
+            :label (tr "workspace.options.text-options.text-emphasis-open-dot")}
+           {:value "filled-circle" :id "filled-circle-text-emphasis"
+            :label (tr "workspace.options.text-options.text-emphasis-filled-circle")}
+           {:value "open-circle" :id "open-circle-text-emphasis"
+            :label (tr "workspace.options.text-options.text-emphasis-open-circle")}
+           {:value "filled-sesame" :id "filled-sesame-text-emphasis"
+            :label (tr "workspace.options.text-options.text-emphasis-filled-sesame")}
+           {:value "open-sesame" :id "open-sesame-text-emphasis"
+            :label (tr "workspace.options.text-options.text-emphasis-open-sesame")}])
+
+        handle-change
+        (mf/use-fn
+         (mf/deps on-change on-blur)
+         (fn [value]
+           (on-change {:text-emphasis value})
+           (when (some? on-blur) (on-blur))))]
+
+    [:div {:class (stl/css :text-emphasis-options)}
+     [:> select* {:default-selected text-emphasis
+                  :aria-label (tr "workspace.options.text-options.text-emphasis")
+                  :options options
+                  :on-change handle-change}]]))
+
 (mf/defc vertical-align*
   [{:keys [values on-change on-blur]}]
-  (let [vertical-align (or (:vertical-align values) "top")
+  (let [vertical-align (radio-selected (:vertical-align values) "top")
         options
         (mf/with-memo []
           [{:value "top"
@@ -150,6 +410,7 @@
 (mf/defc grow-options*
   [{:keys [ids values on-blur]}]
   (let [grow-type       (:grow-type values)
+        selected        (radio-selected grow-type)
         editor-instance (mf/deref refs/workspace-editor)
         options
         (mf/with-memo []
@@ -190,14 +451,14 @@
            (when (some? on-blur) (on-blur))))]
 
     [:div {:class (stl/css :grow-options)}
-     [:> radio-buttons* {:selected  (d/name grow-type)
+     [:> radio-buttons* {:selected  selected
                          :on-change handle-change
                          :name      "grow-text-options"
                          :options   options}]]))
 
 (mf/defc text-decoration-options*
   [{:keys [values on-change on-blur token-applied]}]
-  (let [text-decoration (some-> (:text-decoration values) d/name)
+  (let [text-decoration (radio-selected (:text-decoration values))
         options
         (mf/with-memo [token-applied]
           [{:value    "underline"
@@ -221,8 +482,8 @@
 
     [:div {:class (stl/css :text-decoration-options)}
      [:> radio-buttons* {:selected     (if (= text-decoration "none")
-                                         nil
-                                         text-decoration)
+                                         ""
+                                         (radio-selected text-decoration))
                          :on-change    handle-change
                          :name         "text-decoration-options"
                          :disabled     (and token-typography-row-enabled? (some? token-applied))
@@ -283,6 +544,20 @@
                      (get n-values :text-decoration))
          (identical? (get o-values :text-direction)
                      (get n-values :text-direction))
+         (identical? (get o-values :writing-mode)
+                     (get n-values :writing-mode))
+         (identical? (get o-values :text-orientation)
+                     (get n-values :text-orientation))
+         (identical? (get o-values :text-combine-upright)
+                     (get n-values :text-combine-upright))
+         (identical? (get o-values :warichu)
+                     (get n-values :warichu))
+         (identical? (get o-values :font-features)
+                     (get n-values :font-features))
+         (identical? (get o-values :text-emphasis)
+                     (get n-values :text-emphasis))
+         (identical? (get o-values :ruby)
+                     (get n-values :ruby))
          (identical? (get o-values :text-transform)
                      (get n-values :text-transform))
          (identical? (get o-values :typography-ref-file)
@@ -353,6 +628,9 @@
 
         ;; --- Helpers
         multiple?       (->> values vals (d/seek #(= % :multiple)))
+
+        vertical-text-enabled?
+        (features/use-feature "text-vertical/v1")
 
         apply-token!
         (mf/use-fn
@@ -582,7 +860,17 @@
                            :icon        i/menu}]]
 
         (when more-options-open?
-          [:div {:class (stl/css :text-decoration-options)}
-           [:> vertical-align* common-props]
-           [:> text-decoration-options* (mf/spread-props common-props {:token-applied current-token-name})]
-           [:> text-direction-options* common-props]])])]))
+          [:*
+           [:div {:class (stl/css :text-decoration-options)}
+            [:> vertical-align* common-props]
+            [:> text-decoration-options* (mf/spread-props common-props {:token-applied current-token-name})]
+            [:> text-direction-options* common-props]]
+           (when ^boolean vertical-text-enabled?
+             [:*
+              [:> writing-mode-options* common-props]
+              [:> text-orientation-options* common-props]
+              [:> text-combine-upright-options* common-props]
+              [:> warichu-options* common-props]
+              [:> font-features-options* common-props]
+              [:> text-emphasis-options* common-props]
+              [:> ruby-options* common-props]])])])]))

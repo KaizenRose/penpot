@@ -28,8 +28,10 @@
 ;; accept/reject contract here.
 
 (def ^:private letter-spacing-re @#'plugins.text/letter-spacing-re)
+(def ^:private font-features-re @#'plugins.text/font-features-re)
 
 (defn- valid? [s] (boolean (re-matches letter-spacing-re s)))
+(defn- valid-font-features? [s] (boolean (re-matches font-features-re s)))
 
 (t/deftest letter-spacing-re-accepts-negative-values
   (t/is (valid? "-0.56"))
@@ -45,6 +47,13 @@
   (t/is (not (valid? "abc")))
   (t/is (not (valid? "1-2")))
   (t/is (not (valid? "--1"))))
+
+(t/deftest font-features-re-accepts-supported-japanese-proportional-features
+  (t/is (valid-font-features? "none"))
+  (t/is (valid-font-features? "palt"))
+  (t/is (valid-font-features? "vpal"))
+  (t/is (not (valid-font-features? "liga")))
+  (t/is (not (valid-font-features? "palt,vpal"))))
 
 
 (t/deftest font-apply-to-text-uses-font-id-not-shape-id

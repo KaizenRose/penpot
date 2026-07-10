@@ -42,6 +42,46 @@
 (def text-direction-attrs
   [:text-direction])
 
+;; Vertical writing (tategaki). Absent values behave as "horizontal-tb"
+;; and "mixed", so plain horizontal text never stores these attrs.
+(def text-writing-mode-attrs
+  [:writing-mode])
+
+(def text-orientation-attrs
+  [:text-orientation])
+
+(def text-combine-upright-attrs
+  [:text-combine-upright])
+
+;; Emphasis mark (圏点 / bouten) applied per span; absent means no emphasis.
+(def text-emphasis-attrs
+  [:text-emphasis])
+
+;; Ruby (furigana) annotation text carried per span; absent means the span
+;; has no ruby. Modeled as group-ruby: one annotation over the whole span.
+(def text-ruby-attrs
+  [:ruby])
+
+;; Warichu (割注): the span renders as two half-size lines stacked inline
+;; within one column position. Values "warichu" / "none"; absent means off.
+(def text-warichu-attrs
+  [:warichu])
+
+(def text-font-features-attrs
+  [:font-features])
+
+(defn content-writing-mode
+  "Writing mode of a text content. Stored per paragraph but treated as a
+   whole-shape property: the first paragraph decides the flow (mirrors
+   TextContent::is_vertical in wasm)."
+  [content]
+  (dm/get-in content [:children 0 :children 0 :writing-mode]))
+
+(defn vertical-text-content?
+  "True when the text content flows vertically (vertical-rl)."
+  [content]
+  (= "vertical-rl" (content-writing-mode content)))
+
 (def text-spacing-attrs
   [:line-height
    :letter-spacing])
@@ -67,13 +107,20 @@
 (def paragraph-attrs
   (d/concat-vec
    text-align-attrs
-   text-direction-attrs))
+   text-direction-attrs
+   text-writing-mode-attrs
+   text-orientation-attrs))
 
 (def text-node-attrs
   (d/concat-vec
    text-typography-attrs
    text-font-attrs
    text-spacing-attrs
+   text-combine-upright-attrs
+   text-emphasis-attrs
+   text-ruby-attrs
+   text-warichu-attrs
+   text-font-features-attrs
    text-decoration-attrs
    text-transform-attrs
    text-fills))

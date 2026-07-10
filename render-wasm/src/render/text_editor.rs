@@ -1,4 +1,5 @@
 use crate::render::options::RenderOptions;
+use crate::shapes::text_vertical;
 use crate::shapes::{Shape, TextContent, Type, VerticalAlign};
 use crate::state::{TextEditorState, TextSelection};
 use crate::view::Viewbox;
@@ -48,17 +49,33 @@ fn render_cursor(
         return;
     };
 
+    // In vertical writing the caret is a thin horizontal bar across the
+    // column; in horizontal writing a thin vertical bar.
+    let thin = editor_state.theme.cursor_width / zoom * dpr;
     let mut cursor_rect = Rect::new_empty();
-    cursor_rect.set_xywh(
-        rect.x(),
-        rect.y(),
-        if editor_state.is_overtype_mode {
-            rect.width()
-        } else {
-            editor_state.theme.cursor_width / zoom * dpr
-        },
-        rect.height(),
-    );
+    if text_content.is_vertical() {
+        cursor_rect.set_xywh(
+            rect.x(),
+            rect.y(),
+            rect.width(),
+            if editor_state.is_overtype_mode && rect.height() > 0.0 {
+                rect.height()
+            } else {
+                thin
+            },
+        );
+    } else {
+        cursor_rect.set_xywh(
+            rect.x(),
+            rect.y(),
+            if editor_state.is_overtype_mode {
+                rect.width()
+            } else {
+                thin
+            },
+            rect.height(),
+        );
+    }
 
     let mut paint = Paint::default();
     paint.set_anti_alias(false);
@@ -127,6 +144,25 @@ fn calculate_cursor_rect(
         return None;
     }
 
+    // Vertical writing: selrect-local caret bar from the vertical cells.
+    if text_content.is_vertical() {
+        let selrect = shape.selrect();
+        let max_height = text_vertical::wrap_height(text_content, selrect.height());
+        let layout = text_vertical::layout_from_content(text_content, max_height);
+        let origin_x =
+            text_vertical::block_axis_offset(selrect.width(), layout.width, shape.vertical_align());
+        let rect = text_vertical::caret_rect(&layout, cursor.paragraph, cursor.offset)?;
+        // The rect height is the character extent (zero after the last
+        // character); the renderer picks it for overtype carets and draws a
+        // thin bar otherwise.
+        return Some(Rect::from_xywh(
+            origin_x + rect.x(),
+            rect.y(),
+            rect.width(),
+            rect.height(),
+        ));
+    }
+
     let layout_paragraphs: Vec<_> = text_content.layout.paragraphs.iter().flatten().collect();
 
     if cursor.paragraph >= layout_paragraphs.len() {
@@ -148,6 +184,10 @@ fn calculate_cursor_rect(
                 .map(|span| span.text.chars().count())
                 .sum();
 
+            // Cursor offsets live in original text space; the laid-out
+            // paragraph indexes the kinsoku-shifted builder text.
+            let (_, offset_map) = para.layout_span_texts();
+
             let (cursor_x, cursor_y, cursor_width, cursor_height) = if para_char_count == 0 {
                 // Empty paragraph - use default height
                 (0.0, 0.0, 1.0, laid_out_para.height())
@@ -164,8 +204,9 @@ fn calculate_cursor_rect(
                     (0.0, 0.0, 1.0, laid_out_para.height())
                 }
             } else if char_pos >= para_char_count {
+                let last_pos = offset_map.to_shifted(para_char_count.saturating_sub(1));
                 let rects = laid_out_para.get_rects_for_range(
-                    para_char_count.saturating_sub(1)..para_char_count,
+                    last_pos..last_pos + 1,
                     RectHeightStyle::Max,
                     RectWidthStyle::Tight,
                 );
@@ -181,8 +222,9 @@ fn calculate_cursor_rect(
                     )
                 }
             } else {
+                let shifted_pos = offset_map.to_shifted(char_pos);
                 let rects = laid_out_para.get_rects_for_range(
-                    char_pos..char_pos + 1,
+                    shifted_pos..shifted_pos + 1,
                     RectHeightStyle::Max,
                     RectWidthStyle::Tight,
                 );
@@ -220,6 +262,47 @@ fn calculate_selection_rects(
     let end = selection.end();
 
     let paragraphs = text_content.paragraphs();
+
+    // Vertical writing: selrect-local selection strips from the cells.
+    if text_content.is_vertical() {
+        let selrect = shape.selrect();
+        let max_height = text_vertical::wrap_height(text_content, selrect.height());
+        let layout = text_vertical::layout_from_content(text_content, max_height);
+        let origin_x =
+            text_vertical::block_axis_offset(selrect.width(), layout.width, shape.vertical_align());
+        for (para_idx, paragraph) in paragraphs
+            .iter()
+            .enumerate()
+            .take(end.paragraph + 1)
+            .skip(start.paragraph)
+        {
+            let para_char_count: usize = paragraph
+                .children()
+                .iter()
+                .map(|span| span.text.chars().count())
+                .sum();
+            let range_start = if para_idx == start.paragraph {
+                start.offset
+            } else {
+                0
+            };
+            let range_end = if para_idx == end.paragraph {
+                end.offset
+            } else {
+                para_char_count
+            };
+            for rect in text_vertical::range_rects(&layout, para_idx, range_start, range_end) {
+                rects.push(Rect::from_xywh(
+                    origin_x + rect.x(),
+                    rect.y(),
+                    rect.width(),
+                    rect.height(),
+                ));
+            }
+        }
+        return rects;
+    }
+
     let layout_paragraphs: Vec<_> = text_content.layout.paragraphs.iter().flatten().collect();
 
     let mut y_offset = vertical_align_offset(shape, &layout_paragraphs);
@@ -254,6 +337,12 @@ fn calculate_selection_rects(
         };
 
         if range_start < range_end {
+            // Selection offsets live in original text space; the
+            // laid-out paragraph indexes the kinsoku-shifted text.
+            let (_, offset_map) = para.layout_span_texts();
+            let range_start = offset_map.to_shifted(range_start);
+            let range_end = offset_map.to_shifted(range_end);
+
             use skia_safe::textlayout::{RectHeightStyle, RectWidthStyle};
             let text_boxes = laid_out_para.get_rects_for_range(
                 range_start..range_end,

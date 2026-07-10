@@ -23,7 +23,7 @@ use std::collections::HashSet;
 
 use super::FontFamily;
 use crate::math::Point;
-use crate::shapes::{self, merge_fills, Shape, VerticalAlign};
+use crate::shapes::{self, kinsoku, merge_fills, Shape, VerticalAlign};
 use crate::utils::{get_fallback_fonts, get_font_collection};
 use crate::Uuid;
 
@@ -420,6 +420,14 @@ impl TextContent {
         self.size.normalized_line_height
     }
 
+    /// Writing mode is a whole-shape property: the first paragraph
+    /// decides the flow for all of them.
+    pub fn is_vertical(&self) -> bool {
+        self.paragraphs
+            .first()
+            .is_some_and(|p| p.writing_mode() == WritingMode::VerticalRl)
+    }
+
     pub fn grow_type(&self) -> GrowType {
         self.grow_type
     }
@@ -500,7 +508,10 @@ impl TextContent {
         // AutoWidth paragraphs are laid out with f32::MAX, so line metrics
         // (line.left) reflect alignment within that huge width and are
         // unusable for tight bounds.  Fall back to content_rect.
-        if self.grow_type() == GrowType::AutoWidth {
+        // Vertical writing bounds come from the vertical pass through
+        // content_rect; the skparagraph line metrics below describe the
+        // unused horizontal layout.
+        if self.grow_type() == GrowType::AutoWidth || self.is_vertical() {
             return self.content_rect(selrect, valign);
         }
 
@@ -579,6 +590,17 @@ impl TextContent {
     }
 
     pub fn content_rect(&self, selrect: &Rect, valign: VerticalAlign) -> Rect {
+        // Vertical content anchors to the shape's right edge and always
+        // aligns to the top (vertical-align along columns is deferred).
+        if self.is_vertical() {
+            let (width, height) = if self.grow_type() == GrowType::AutoWidth {
+                (self.size.width, self.size.height)
+            } else {
+                (selrect.width(), selrect.height())
+            };
+            return Rect::from_xywh(selrect.right() - width, selrect.y(), width, height);
+        }
+
         let x = selrect.x();
         let mut y = selrect.y();
 
@@ -613,7 +635,26 @@ impl TextContent {
     pub fn get_caret_position_from_shape_coords(
         &self,
         point: &Point,
+        vertical_align: VerticalAlign,
     ) -> Option<TextPositionWithAffinity> {
+        // Vertical writing: resolve through the vertical pass. The point
+        // arrives selrect-local; the content block is right-anchored.
+        if self.is_vertical() {
+            let bounds = self.bounds();
+            let max_height = super::text_vertical::wrap_height(self, bounds.height());
+            let layout = super::text_vertical::layout_from_content(self, max_height);
+            let cx = point.x
+                - super::text_vertical::block_axis_offset(
+                    bounds.width(),
+                    layout.width,
+                    vertical_align,
+                );
+            let (paragraph, offset) = super::text_vertical::caret_from_point(&layout, cx, point.y)?;
+            return Some(TextPositionWithAffinity::new_without_affinity(
+                paragraph, offset,
+            ));
+        }
+
         let mut offset_y = 0.0;
         let layout_paragraphs = self.layout.paragraphs.iter().flatten();
 
@@ -636,9 +677,17 @@ impl TextContent {
                 // the paragraph's top-left. For multi-paragraph or wrapped text, each
                 // paragraph has its own origin; subtract start_y so we pass paragraph-local coords.
                 let para_pt = Point::new(point.x, point.y - start_y);
-                let position_with_affinity =
+                let mut position_with_affinity =
                     layout_paragraph.get_glyph_position_at_coordinate((para_pt.x, para_pt.y));
                 if let Some(paragraph) = self.paragraphs().get(paragraph_index) {
+                    // The laid-out paragraph reports offsets in the
+                    // builder-text (kinsoku-shifted) space; translate
+                    // back to original text offsets.
+                    let (_, offset_map) = paragraph.layout_span_texts();
+                    let original_position =
+                        offset_map.to_original(position_with_affinity.position as usize);
+                    position_with_affinity.position = original_position as i32;
+
                     // Computed position keeps the current position in terms
                     // of number of characters of text. This is used to know
                     // in which span we are.
@@ -650,7 +699,7 @@ impl TextContent {
                             let length = span.text.chars().count();
                             let start_position = computed_position;
                             let end_position = computed_position + length;
-                            let current_position = position_with_affinity.position as usize;
+                            let current_position = original_position;
 
                             // Handle empty spans: if the span is empty and current position
                             // matches the start, this is the right span
@@ -670,7 +719,7 @@ impl TextContent {
                     return Some(TextPositionWithAffinity::new(
                         position_with_affinity,
                         paragraph_index,
-                        position_with_affinity.position as usize,
+                        original_position,
                     ));
                 }
             }
@@ -703,9 +752,10 @@ impl TextContent {
         point: &Point,
         view_matrix: &Matrix,
         shape_matrix: &Matrix,
+        vertical_align: VerticalAlign,
     ) -> Option<TextPositionWithAffinity> {
         let shape_rel_point = Shape::get_relative_point(point, view_matrix, shape_matrix)?;
-        self.get_caret_position_from_shape_coords(&shape_rel_point)
+        self.get_caret_position_from_shape_coords(&shape_rel_point, vertical_align)
     }
 
     /// Builds the ParagraphBuilders necessary to render
@@ -722,7 +772,8 @@ impl TextContent {
             let paragraph_style = paragraph.paragraph_to_style();
             let mut builder = ParagraphBuilder::new(&paragraph_style, fonts);
             let mut has_text = false;
-            for span in paragraph.children() {
+            let (span_texts, _) = paragraph.layout_span_texts();
+            for (span, text) in paragraph.children().iter().zip(span_texts.iter()) {
                 let remove_alpha = use_shadow.unwrap_or(false) && !span.is_transparent();
                 let text_style = span.to_style(
                     &self.bounds(),
@@ -730,12 +781,11 @@ impl TextContent {
                     remove_alpha,
                     paragraph.line_height(),
                 );
-                let text: String = span.apply_text_transform();
                 if !text.is_empty() {
                     has_text = true;
                 }
                 builder.push_style(&text_style);
-                builder.add_text(&text);
+                builder.add_text(text);
             }
             if !has_text {
                 builder.add_text(" ");
@@ -757,19 +807,19 @@ impl TextContent {
             let paragraph_style = paragraph.paragraph_to_style();
             let mut builder = ParagraphBuilder::new(&paragraph_style, fonts);
             let mut has_text = false;
-            for span in paragraph.children() {
+            let (span_texts, _) = paragraph.layout_span_texts();
+            for (span, text) in paragraph.children().iter().zip(span_texts.iter()) {
                 let text_style = span.to_style(
                     &self.bounds(),
                     fallback_fonts,
                     true, // always opaque
                     paragraph.line_height(),
                 );
-                let text: String = span.apply_text_transform();
                 if !text.is_empty() {
                     has_text = true;
                 }
                 builder.push_style(&text_style);
-                builder.add_text(&text);
+                builder.add_text(text);
             }
             if !has_text {
                 builder.add_text(" ");
@@ -930,6 +980,32 @@ impl TextContent {
             }
         }
 
+        // Vertical writing sizes come from the vertical pass. Auto-width
+        // fits both axes without wrapping. Auto-height keeps the shape height
+        // as its wrap budget and grows width as columns advance right-to-left.
+        // Fixed keeps both shape dimensions.
+        if self.is_vertical() {
+            match self.grow_type() {
+                GrowType::AutoWidth => {
+                    let max_height = super::text_vertical::wrap_height(self, selrect.height());
+                    let (width, height) = super::text_vertical::measure_content(self, max_height);
+                    self.size.width = width.ceil().max(DEFAULT_TEXT_CONTENT_SIZE);
+                    self.size.height = height.ceil().max(DEFAULT_TEXT_CONTENT_SIZE);
+                    self.size.max_width = self.size.width;
+                }
+                GrowType::AutoHeight => {
+                    let max_height = super::text_vertical::wrap_height(self, selrect.height());
+                    let (width, _) = super::text_vertical::measure_content(self, max_height);
+                    self.size.width = width.ceil().max(DEFAULT_TEXT_CONTENT_SIZE);
+                    self.size.height = selrect.height();
+                    self.size.max_width = self.size.width;
+                }
+                GrowType::Fixed => {
+                    self.size.set_size(selrect.width(), selrect.height());
+                }
+            }
+        }
+
         if self.is_empty() {
             let (placeholder_width, placeholder_height) = self.placeholder_dimensions(selrect);
             self.size.width = placeholder_width;
@@ -1038,6 +1114,20 @@ impl TextContent {
 
         let result = matrix.map_point((x_pos, y_pos));
 
+        // Vertical writing: hit-test against the laid-out cells directly
+        // (absolute coordinates, right-anchored to the selrect).
+        if self.is_vertical() {
+            let max_height = super::text_vertical::wrap_height(self, shape.selrect.height());
+            let layout = super::text_vertical::layout_from_content(self, max_height);
+            return super::text_vertical::intersects(
+                &layout,
+                &shape.selrect,
+                shape.vertical_align(),
+                result.x,
+                result.y,
+            );
+        }
+
         // Change coords to content space
         let x_pos = result.x - rect.x();
         let y_pos = result.y - rect.y();
@@ -1082,6 +1172,96 @@ pub type TextAlign = skia::textlayout::TextAlign;
 pub type TextDirection = skia::textlayout::TextDirection;
 pub type TextDecoration = skia::textlayout::TextDecoration;
 
+/// Block flow direction of a paragraph. Horizontal is the skparagraph
+/// path; vertical-rl lays out columns top->bottom advancing right->left
+/// through the custom vertical pass.
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
+pub enum WritingMode {
+    #[default]
+    HorizontalTb,
+    VerticalRl,
+}
+
+/// Glyph orientation inside vertical flow: `Mixed` rotates non-CJK runs
+/// sideways, `Upright` keeps every character upright. Ignored in
+/// horizontal writing.
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
+pub enum TextOrientation {
+    #[default]
+    Mixed,
+    Upright,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
+pub enum TextCombineUpright {
+    #[default]
+    None,
+    All,
+    /// Combine runs of 2-4 consecutive ASCII digits into one upright
+    /// composite; other characters keep the normal vertical layout.
+    Digits,
+    /// Like `Digits` but only runs of exactly 2 digits combine
+    /// (CSS `text-combine-upright: digits 2`).
+    Digits2,
+    /// Like `Digits` but runs of 2-3 digits combine.
+    Digits3,
+}
+
+impl TextCombineUpright {
+    /// Longest digit run that combines, when digits mode is active.
+    pub fn digits_max(self) -> Option<usize> {
+        match self {
+            TextCombineUpright::Digits => Some(4),
+            TextCombineUpright::Digits2 => Some(2),
+            TextCombineUpright::Digits3 => Some(3),
+            _ => None,
+        }
+    }
+}
+
+/// Emphasis mark (圏点 / bouten) applied per span, mirroring CSS
+/// `text-emphasis-style`. The mark is drawn beside each base character (to the
+/// right of the column in vertical writing).
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
+pub enum TextEmphasis {
+    #[default]
+    None,
+    FilledDot,
+    OpenDot,
+    FilledCircle,
+    OpenCircle,
+    FilledSesame,
+    OpenSesame,
+}
+
+impl TextEmphasis {
+    pub fn is_none(self) -> bool {
+        matches!(self, TextEmphasis::None)
+    }
+
+    /// The glyph drawn as the emphasis mark, following the CSS
+    /// `text-emphasis-style` character mapping.
+    pub fn mark_char(self) -> Option<char> {
+        match self {
+            TextEmphasis::None => None,
+            TextEmphasis::FilledDot => Some('•'),
+            TextEmphasis::OpenDot => Some('◦'),
+            TextEmphasis::FilledCircle => Some('●'),
+            TextEmphasis::OpenCircle => Some('○'),
+            TextEmphasis::FilledSesame => Some('﹅'),
+            TextEmphasis::OpenSesame => Some('﹆'),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Clone, Copy, Default)]
+pub enum FontFeatures {
+    #[default]
+    None,
+    Palt,
+    Vpal,
+}
+
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum TextTransform {
     Lowercase,
@@ -1097,6 +1277,8 @@ pub struct Paragraph {
     text_direction: TextDirection,
     text_decoration: Option<TextDecoration>,
     text_transform: Option<TextTransform>,
+    writing_mode: WritingMode,
+    text_orientation: TextOrientation,
     line_height: f32,
     letter_spacing: f32,
     children: Vec<TextSpan>,
@@ -1109,6 +1291,8 @@ impl Default for Paragraph {
             text_direction: TextDirection::LTR,
             text_decoration: None,
             text_transform: None,
+            writing_mode: WritingMode::default(),
+            text_orientation: TextOrientation::default(),
             line_height: 1.0,
             letter_spacing: 0.0,
             children: vec![],
@@ -1132,10 +1316,28 @@ impl Paragraph {
             text_direction,
             text_decoration,
             text_transform,
+            writing_mode: WritingMode::default(),
+            text_orientation: TextOrientation::default(),
             line_height,
             letter_spacing,
             children,
         }
+    }
+
+    pub fn writing_mode(&self) -> WritingMode {
+        self.writing_mode
+    }
+
+    pub fn set_writing_mode(&mut self, writing_mode: WritingMode) {
+        self.writing_mode = writing_mode;
+    }
+
+    pub fn text_orientation(&self) -> TextOrientation {
+        self.text_orientation
+    }
+
+    pub fn set_text_orientation(&mut self, text_orientation: TextOrientation) {
+        self.text_orientation = text_orientation;
     }
 
     pub fn children(&self) -> &[TextSpan] {
@@ -1168,6 +1370,28 @@ impl Paragraph {
 
     pub fn text_transform(&self) -> Option<TextTransform> {
         self.text_transform
+    }
+
+    /// Span texts as fed to the paragraph builders: text-transform
+    /// applied and kinsoku break suppressions inserted, plus the map
+    /// between original and builder-text UTF-16 offsets. Every
+    /// consumer of laid-out offsets must translate through the map.
+    /// Kinsoku is skipped under letter-spacing, where skparagraph
+    /// would give the inserted joiners a visible advance.
+    pub fn layout_span_texts(&self) -> (Vec<String>, kinsoku::OffsetMap) {
+        let texts: Vec<String> = self
+            .children
+            .iter()
+            .map(|s| s.apply_text_transform())
+            .collect();
+        let has_letter_spacing =
+            self.letter_spacing != 0.0 || self.children.iter().any(|s| s.letter_spacing != 0.0);
+        if !has_letter_spacing {
+            if let Some((shifted, map)) = kinsoku::apply_to_span_texts(&texts) {
+                return (shifted, map);
+            }
+        }
+        (texts, kinsoku::OffsetMap::default())
     }
 
     pub fn paragraph_to_style(&self) -> ParagraphStyle {
@@ -1245,6 +1469,16 @@ pub struct TextSpan {
     pub text_decoration: Option<TextDecoration>,
     pub text_transform: Option<TextTransform>,
     pub text_direction: TextDirection,
+    pub text_orientation: TextOrientation,
+    pub text_combine_upright: TextCombineUpright,
+    /// Emphasis mark (圏点 / bouten) applied to each base character.
+    pub text_emphasis: TextEmphasis,
+    /// Ruby (furigana) annotation for this span; empty means no ruby.
+    pub ruby: String,
+    /// Warichu (割注): render the span as two half-size lines stacked inline
+    /// within one column position of the vertical flow.
+    pub warichu: bool,
+    pub font_features: FontFeatures,
     pub fills: Vec<shapes::Fill>,
 }
 
@@ -1272,6 +1506,12 @@ impl TextSpan {
             text_decoration,
             text_transform,
             text_direction,
+            text_orientation: TextOrientation::default(),
+            text_combine_upright: TextCombineUpright::default(),
+            text_emphasis: TextEmphasis::default(),
+            ruby: String::default(),
+            warichu: false,
+            font_features: FontFeatures::default(),
             font_weight,
             font_variant_id,
             fills,
@@ -1280,6 +1520,30 @@ impl TextSpan {
 
     pub fn set_text(&mut self, text: String) {
         self.text = text;
+    }
+
+    pub fn set_ruby(&mut self, ruby: String) {
+        self.ruby = ruby;
+    }
+
+    pub fn set_text_orientation(&mut self, text_orientation: TextOrientation) {
+        self.text_orientation = text_orientation;
+    }
+
+    pub fn set_text_combine_upright(&mut self, text_combine_upright: TextCombineUpright) {
+        self.text_combine_upright = text_combine_upright;
+    }
+
+    pub fn set_text_emphasis(&mut self, text_emphasis: TextEmphasis) {
+        self.text_emphasis = text_emphasis;
+    }
+
+    pub fn set_warichu(&mut self, warichu: bool) {
+        self.warichu = warichu;
+    }
+
+    pub fn set_font_features(&mut self, font_features: FontFeatures) {
+        self.font_features = font_features;
     }
 
     pub fn to_style(
@@ -1321,6 +1585,11 @@ impl TextSpan {
         style.set_font_families(&font_families);
         style.set_font_size(self.font_size);
         style.set_letter_spacing(self.letter_spacing);
+        match self.font_features {
+            FontFeatures::None => {}
+            FontFeatures::Palt => style.add_font_feature("palt", 1),
+            FontFeatures::Vpal => style.add_font_feature("vpal", 1),
+        }
         style.set_half_leading(true);
 
         style
@@ -1413,7 +1682,7 @@ pub struct TextLayoutData {
     pub paragraphs: Vec<ParagraphLayout>,
 }
 
-fn direction_to_int(direction: TextDirection) -> u32 {
+pub(crate) fn direction_to_int(direction: TextDirection) -> u32 {
     match direction {
         TextDirection::RTL => 0,
         TextDirection::LTR => 1,
@@ -1552,15 +1821,19 @@ pub fn calculate_text_layout_data(
             let current_y = para_layout.y;
             let text_paragraph = text_paragraphs.get(paragraph_index);
             if let Some(text_para) = text_paragraph {
+                // Ranges are in the builder-text (kinsoku-shifted)
+                // space; exported positions are translated back to
+                // original span-relative offsets through the map.
+                let (span_texts, offset_map) = text_para.layout_span_texts();
                 let mut span_ranges: Vec<(usize, usize, usize)> = vec![];
                 let mut cur = 0;
-                for (span_index, span) in text_para.children().iter().enumerate() {
-                    let text: String = span.apply_text_transform();
+                for (span_index, text) in span_texts.iter().enumerate() {
                     let text_len = text.encode_utf16().count();
                     span_ranges.push((cur, cur + text_len, span_index));
                     cur += text_len;
                 }
                 for (start, end, span_index) in span_ranges {
+                    let orig_span_start = offset_map.to_original(start);
                     let rects = para_layout.paragraph.get_rects_for_range(
                         start..end,
                         RectHeightStyle::Tight,
@@ -1573,17 +1846,19 @@ pub fn calculate_text_layout_data(
                         let cy = rect.top + rect.height() / 2.0;
 
                         // Get byte positions from Skia's transformed text layout
-                        let start_pos = para_layout
-                            .paragraph
-                            .get_glyph_position_at_coordinate((rect.left + 0.1, cy))
-                            .position as usize
-                            - start;
+                        let start_pos = offset_map.to_original(
+                            para_layout
+                                .paragraph
+                                .get_glyph_position_at_coordinate((rect.left + 0.1, cy))
+                                .position as usize,
+                        ) - orig_span_start;
 
-                        let end_pos = para_layout
-                            .paragraph
-                            .get_glyph_position_at_coordinate((rect.right - 0.1, cy))
-                            .position as usize
-                            - start;
+                        let end_pos = offset_map.to_original(
+                            para_layout
+                                .paragraph
+                                .get_glyph_position_at_coordinate((rect.right - 0.1, cy))
+                                .position as usize,
+                        ) - orig_span_start;
 
                         rect.offset((x, current_y));
                         position_data.push(PositionData {
@@ -1616,6 +1891,20 @@ pub fn calculate_position_data(
 ) -> Vec<PositionData> {
     let mut text_content = text_content.clone();
     text_content.update_layout(shape.selrect);
+
+    // Vertical writing generates position data from the vertical cells.
+    if text_content.is_vertical() {
+        if skip_position_data {
+            return Vec::new();
+        }
+        let max_height = super::text_vertical::wrap_height(&text_content, shape.selrect.height());
+        let layout = super::text_vertical::layout_from_content(&text_content, max_height);
+        return super::text_vertical::position_data(
+            &layout,
+            &shape.selrect,
+            shape.vertical_align(),
+        );
+    }
 
     let mut paragraph_builders = text_content.paragraph_builder_group_from_text(None);
     let layout_info = calculate_text_layout_data(
@@ -1717,5 +2006,96 @@ mod tests {
             process_ignored_chars("a\x01b", Browser::Firefox as u8),
             "ab"
         );
+    }
+
+    // apply_text_transform reads the browser from the design state.
+    fn init_state() {
+        crate::globals::design_init();
+    }
+
+    fn make_span(text: &str, letter_spacing: f32) -> TextSpan {
+        TextSpan {
+            text: text.to_string(),
+            font_family: FontFamily::new(Uuid::nil(), 400, shapes::FontStyle::Normal),
+            font_size: 16.0,
+            line_height: 1.0,
+            letter_spacing,
+            font_weight: 400,
+            font_variant_id: Uuid::nil(),
+            text_decoration: None,
+            text_transform: None,
+            text_direction: TextDirection::LTR,
+            text_orientation: TextOrientation::default(),
+            text_combine_upright: TextCombineUpright::default(),
+            text_emphasis: TextEmphasis::default(),
+            ruby: String::default(),
+            warichu: false,
+            font_features: FontFeatures::default(),
+            fills: vec![],
+        }
+    }
+
+    fn make_paragraph(spans: Vec<TextSpan>, letter_spacing: f32) -> Paragraph {
+        Paragraph::new(
+            TextAlign::default(),
+            TextDirection::LTR,
+            None,
+            None,
+            1.0,
+            letter_spacing,
+            spans,
+        )
+    }
+
+    #[test]
+    fn layout_span_texts_applies_kinsoku() {
+        init_state();
+        let paragraph = make_paragraph(vec![make_span("雪国", 0.0), make_span("。です", 0.0)], 0.0);
+        let (texts, map) = paragraph.layout_span_texts();
+        assert_eq!(
+            texts,
+            vec!["雪国".to_string(), "\u{2060}。です".to_string()]
+        );
+        assert!(!map.is_empty());
+        assert_eq!(map.to_original(3), 2);
+    }
+
+    #[test]
+    fn layout_span_texts_skips_kinsoku_under_paragraph_letter_spacing() {
+        init_state();
+        let paragraph = make_paragraph(vec![make_span("雪国。", 0.0)], 2.0);
+        let (texts, map) = paragraph.layout_span_texts();
+        assert_eq!(texts, vec!["雪国。".to_string()]);
+        assert!(map.is_empty());
+    }
+
+    #[test]
+    fn layout_span_texts_skips_kinsoku_under_span_letter_spacing() {
+        init_state();
+        let paragraph = make_paragraph(vec![make_span("雪国。", 1.5)], 0.0);
+        let (texts, map) = paragraph.layout_span_texts();
+        assert_eq!(texts, vec!["雪国。".to_string()]);
+        assert!(map.is_empty());
+    }
+
+    #[test]
+    fn layout_span_texts_respects_text_transform() {
+        init_state();
+        let mut span = make_span("hello。", 0.0);
+        span.text_transform = Some(TextTransform::Uppercase);
+        let paragraph = make_paragraph(vec![span], 0.0);
+        let (texts, _) = paragraph.layout_span_texts();
+        assert_eq!(texts, vec!["HELLO\u{2060}。".to_string()]);
+    }
+
+    #[test]
+    fn layout_span_texts_identity_map_for_plain_text() {
+        init_state();
+        let paragraph = make_paragraph(vec![make_span("hello world", 0.0)], 0.0);
+        let (texts, map) = paragraph.layout_span_texts();
+        assert_eq!(texts, vec!["hello world".to_string()]);
+        assert!(map.is_empty());
+        assert_eq!(map.to_original(5), 5);
+        assert_eq!(map.to_shifted(5), 5);
     }
 }

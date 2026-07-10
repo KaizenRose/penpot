@@ -113,8 +113,9 @@ fn render_init(width: i32, height: i32) {
     }
 }
 
-/// Initializes DesignState.
-fn design_init() {
+/// Initializes DesignState. Also used by unit tests exercising code
+/// that reads the design state (e.g. text transforms).
+pub(crate) fn design_init() {
     unsafe {
         let design_state = State::new();
         DESIGN_STATE = Box::into_raw(Box::new(design_state));

@@ -57,10 +57,26 @@
 
 .align-options,
 .text-direction-options,
+.writing-mode-options,
+.text-orientation-options,
+.text-combine-upright-options,
+.warichu-options,
 .vertical-align-options,
 .grow-options,
 .text-decoration-options {
   block-size: $sz-32;
+}
+
+.ruby-input {
+  inline-size: 100%;
+}
+
+.text-emphasis-options {
+  inline-size: 100%;
+}
+
+.font-features-options {
+  inline-size: 100%;
 }
 
 .text-decoration-options {

@@ -874,8 +874,19 @@
             ;; it with sidebar `attrs` and applying to the whole selection collapses mixed
             ;; fills/fonts when the user only changes one property (e.g. line-height).
             ;; Apply only the explicit attributes from this action.
-            (let [styles (styles/attrs->styles attrs)]
-              (editor.v2/applyStylesToSelection instance styles))))))))
+            (let [;; Writing mode and orientation are whole-shape properties:
+                  ;; apply them to every paragraph so they cannot diverge
+                  ;; from the first paragraph (which decides the flow).
+                  whole-shape-attrs
+                  (select-keys attrs (d/concat-vec txt/text-writing-mode-attrs
+                                                   txt/text-orientation-attrs))
+
+                  selection-attrs
+                  (apply dissoc attrs (keys whole-shape-attrs))]
+              (when (seq whole-shape-attrs)
+                (editor.v2/applyStylesToAllParagraphs instance (styles/attrs->styles whole-shape-attrs)))
+              (when (seq selection-attrs)
+                (editor.v2/applyStylesToSelection instance (styles/attrs->styles selection-attrs))))))))))
 
 (defn update-all-attrs
   [ids attrs]

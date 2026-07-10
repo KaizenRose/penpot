@@ -21,6 +21,9 @@
    (generate-root-styles props node false))
   ([{:keys [width height]} node code?]
    (let [valign (:vertical-align node "top")
+         ;; Mirroring the shape's writing mode on the root makes paragraph
+         ;; blocks stack right-to-left.
+         writing-mode (txt/content-writing-mode node)
          base   #js {:height (when-not code? (fmt/format-pixels height))
                      :width  (when-not code? (fmt/format-pixels width))
                      :display "flex"
@@ -28,7 +31,8 @@
      (cond-> base
        (= valign "top")     (obj/set! "alignItems" "flex-start")
        (= valign "center")  (obj/set! "alignItems" "center")
-       (= valign "bottom")  (obj/set! "alignItems" "flex-end")))))
+       (= valign "bottom")  (obj/set! "alignItems" "flex-end")
+       (some? writing-mode) (obj/set! "writingMode" writing-mode)))))
 
 (defn generate-paragraph-set-styles
   [{:keys [grow-type] :as shape}]
@@ -56,6 +60,8 @@
           (:line-height txt/default-typography))
 
         text-align  (:text-align data "start")
+        writing-mode (:writing-mode data)
+        text-orientation (:text-orientation data)
         base        #js {;; Fix a problem when exporting HTML
                          :fontSize 0
                          :lineHeight line-height
@@ -63,7 +69,20 @@
 
     (cond-> base
       (some? line-height)       (obj/set! "lineHeight" line-height)
-      (some? text-align)        (obj/set! "textAlign" text-align))))
+      (some? text-align)        (obj/set! "textAlign" text-align)
+      (some? writing-mode)      (obj/set! "writingMode" writing-mode)
+      (= writing-mode "vertical-rl") (obj/set! "textAutospace" "normal")
+      (some? text-orientation)  (obj/set! "textOrientation" text-orientation))))
+
+(defn css-text-combine-upright
+  "CSS value for a persisted text-combine-upright: the digits variants
+   serialize with their max run length per the CSS `digits <n>` syntax."
+  [value]
+  (case value
+    "digits"  "digits 4"
+    "digits2" "digits 2"
+    "digits3" "digits 3"
+    value))
 
 (defn generate-text-styles
   ([shape data]
@@ -71,6 +90,12 @@
 
   ([{:keys [grow-type] :as shape} data {:keys [show-text?] :or {show-text? true}}]
    (let [letter-spacing  (:letter-spacing data 0)
+         text-combine-upright (:text-combine-upright data)
+         text-emphasis   (:text-emphasis data)
+         font-features   (:font-features data)
+         warichu?        (and (= "warichu" (:warichu data))
+                              (string? (:text data))
+                              (>= (count (:text data)) 2))
          text-decoration (:text-decoration data)
          text-transform  (:text-transform data)
 
@@ -145,6 +170,19 @@
        (and (string? letter-spacing) (pos? (alength letter-spacing)))
        (obj/set! "letterSpacing" (str letter-spacing "px"))
 
+       (and (string? text-combine-upright) (pos? (alength text-combine-upright)))
+       (obj/set! "textCombineUpright" (css-text-combine-upright text-combine-upright))
+
+       ;; Emphasis marks map to CSS text-emphasis-style: our kebab values
+       ;; ("filled-dot") become the CSS "<fill> <shape>" pair ("filled dot").
+       (and (string? text-emphasis) (pos? (alength text-emphasis))
+            (not= "none" text-emphasis))
+       (obj/set! "textEmphasis" (str/replace text-emphasis "-" " "))
+
+       (and (string? font-features) (pos? (alength font-features))
+            (not= "none" font-features))
+       (obj/set! "fontFeatureSettings" (str/format "\"%s\"" font-features))
+
        (and (string? font-size) (pos? (alength font-size)))
        (obj/set! "fontSize" (str font-size "px"))
 
@@ -154,4 +192,24 @@
            (obj/set! "fontWeight" font-weight))
 
        (= grow-type :auto-width)
-       (obj/set! "whiteSpace" "pre")))))
+       (obj/set! "whiteSpace" "pre")
+
+       ;; Warichu (割注) CSS emulation: an inline-block at half size whose
+       ;; inline-size fits half the characters, so the browser wraps it into
+       ;; two half-size sub-lines within one column position.
+       warichu?
+       (-> (obj/set! "display" "inline-block")
+           (obj/set! "fontSize" (if (and (string? font-size) (pos? (alength font-size)))
+                                  (str (/ (js/parseFloat font-size) 2) "px")
+                                  "50%"))
+           (obj/set! "lineHeight" "1")
+           (obj/set! "inlineSize"
+                     (str (js/Math.ceil (/ (count (:text data)) 2)) "em")))))))
+
+(defn generate-ruby-styles
+  [shape data]
+  (-> (generate-text-styles shape data)
+      (obj/set! "fontSize" "50%")
+      (obj/set! "lineHeight" "1")
+      (obj/set! "textDecoration" "none")
+      (obj/unset! "textCombineUpright")))

@@ -22,6 +22,10 @@
 
 (def mapping
   {:fills [encode decode]
+   :ruby [identity #(when-not (= "" %) %)]
+   :text-emphasis [identity #(when-not (= "" %) %)]
+   :warichu [identity #(when-not (= "" %) %)]
+   :font-features [identity #(when-not (= "" %) %)]
    :typography-ref-id [encode decode]
    :typography-ref-file [encode decode]
    :font-id [identity identity]

@@ -25,6 +25,9 @@ export const STYLES = [
   ["--font-id"],
   ["--font-variant-id"],
   ["--fills"],
+  ["--ruby"],
+  ["--text-emphasis"],
+  ["--warichu"],
   ["font-variant"],
   ["font-family"],
   ["font-size", "px"],
@@ -32,6 +35,7 @@ export const STYLES = [
   ["font-style"],
   ["line-height"],
   ["letter-spacing", "px"],
+  ["text-combine-upright"],
   ["text-decoration"],
   ["text-transform"],
 ];
