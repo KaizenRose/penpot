@@ -282,6 +282,10 @@
         plugins-enabled? (features/active-feature? @st/state "plugins/runtime")
         read-only?       (mf/use-ctx ctx/workspace-read-only?)
 
+        profile           (mf/deref refs/profile)
+        props             (get profile :props)
+        custom-shortcuts  (mf/deref refs/custom-shortcuts)
+
         mcp-conn-status  (get mcp :connection-status)
         mcp-valid-token? (get mcp :token-valid)
         mcp-enabled?     (get mcp :enabled)
@@ -337,7 +341,7 @@
     (when-not ^boolean read-only?
       [:div {:role "toolbar"
              :aria-label (tr "workspace.toolbar.label")
-             :tabindex "0"
+             :tabIndex "0"
              :class (stl/css-case :toolbar true
                                   :no-rulers (not rulers-enabled)
                                   :hidden toolbar-hidden)}
