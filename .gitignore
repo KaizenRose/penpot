@@ -49,6 +49,7 @@ opencode.json
 /backend/target/
 /backend/experiments
 /backend/scripts/_env.local
+/backend/performance/results/
 /bundle*
 /clj-profiler/
 /common/coverage
@@ -101,3 +102,4 @@ opencode.json
 /opencode.json
 /.codex/
 /tools/__pycache__
+/performance/results/
